@@ -1,0 +1,26 @@
+{
+  "name": "harness-test",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "start": "node --env-file=.env src/main.ts",
+    "check": "tsc --noEmit",
+    "format": "node utils/format-session.ts"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "@deepseek-ai/dsh": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-fs-sandbox": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-llm-pi-ai": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-sdk-client": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-tools": "0.2.3-alpha.2"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "typescript": "^7.0.2"
+  }
+}

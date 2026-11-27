@@ -1,0 +1,23 @@
+# Sandboxed filesystem backend
+- insert:
+    - id: fs-sandbox
+      name: '@deepseek-ai/dsh-fs-sandbox'
+
+# теперь другой плагин
+- id: filesystem
+  disabled: true
+
+# Filesystem tools
+- id: tool-fs
+  disabled: false
+  config:
+    read: true
+    readImage: false
+    write: true
+    edit: true
+
+# Sandbox policy
+- id: sandbox-policy
+  config:
+    mode: workspace-write
+    workspaceRoot: !!js process.cwd()

@@ -1,0 +1,42 @@
+# Built-in tools
+- id: persistent-pwsh
+  disabled: true
+
+- id: persistent-bash
+  disabled: true
+
+- id: mcp-resources
+  disabled: true
+
+# Official DeepSeek API
+- id: session-log-deepseek
+  disabled: true
+
+- id: plugin-package-inventory-deepseek
+  disabled: true
+
+- id: llm-deepseek
+  disabled: true
+
+- id: deepseek-llm-api-extensions
+  disabled: true
+
+- id: deepseek-auth
+  disabled: true
+
+# Terminal infrastructure
+- id: terminal-bash
+  disabled: true
+
+- id: terminal-pwsh
+  disabled: true
+
+- id: pty
+  disabled: true
+
+# Optional functionality
+- id: image-offload
+  disabled: true
+
+- id: session-title
+  disabled: true
