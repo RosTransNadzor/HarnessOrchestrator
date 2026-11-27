@@ -4,6 +4,9 @@ import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 import { resolve } from "node:path";
 
+const enablePwsh = process.env.ENABLE_PWSH === "true";
+const enableFs = process.env.ENABLE_FS == "true";
+
 const harness = new DeepSeekHarness({
     profile: "sdk-minimal",
 
@@ -12,7 +15,8 @@ const harness = new DeepSeekHarness({
     patches: [
         resolve("patch/cordis.patch.yml"),
         resolve("patch/disable.patch.yml"),
-        resolve("patch/filesystem.patch.yml")
+        ...(enableFs ? [resolve("patch/filesystem.patch.yml")] : []),
+        ...(enablePwsh ? [resolve("patch/pwsh.patch.yml")] : []),
     ],
 
     cwd: resolve("workspace"),

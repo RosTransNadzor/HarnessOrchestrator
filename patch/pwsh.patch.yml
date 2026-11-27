@@ -1,0 +1,21 @@
+# Enable terminal infrastructure
+- id: pty
+  disabled: false
+
+- id: subprocess
+  disabled: false
+
+# Enable sandbox
+- id: sandbox
+  disabled: false
+
+- id: sandbox-policy
+  disabled: false
+
+# Enable PowerShell backend
+- id: terminal-pwsh
+  disabled: false
+
+# Enable PowerShell tool
+- id: persistent-pwsh
+  disabled: false

@@ -22,9 +22,3 @@
       name: '@deepseek-ai/dsh-tool-fs-search'
       config:
         sampleOverCapGlobResults: false
-
-# Sandbox policy
-- id: sandbox-policy
-  config:
-    mode: workspace-write
-    workspaceRoot: !!js process.cwd()

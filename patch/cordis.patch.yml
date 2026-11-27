@@ -2,6 +2,12 @@
     - id: random-plugin
       name: '../plugins/random/index.ts'
 
+# Sandbox policy
+- id: sandbox-policy
+  config:
+    mode: workspace-write
+    workspaceRoot: !!js process.cwd()
+
 - id: sessions
   config:
     root: !!js dshHomePath('sessions')
