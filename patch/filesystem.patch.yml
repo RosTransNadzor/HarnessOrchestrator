@@ -16,6 +16,13 @@
     write: true
     edit: true
 
+# Filesystem search
+- insert:
+    - id: tool-fs-search
+      name: '@deepseek-ai/dsh-tool-fs-search'
+      config:
+        sampleOverCapGlobResults: false
+
 # Sandbox policy
 - id: sandbox-policy
   config:
