@@ -3,9 +3,9 @@ import type { IpcMainInvokeEvent } from "electron";
 import { fileURLToPath } from "node:url";
 import { isAbsolute, resolve } from "node:path";
 import { stat } from "node:fs/promises";
-import type { SessionStatus } from "../shared/ipc.ts";
+import type { ApprovalSnapshot, SessionStatus } from "../shared/ipc.ts";
 import { BackendClient } from "./backend-client.ts";
-import { MAX_PROMPT_LENGTH } from "../shared/ipc.ts";
+import { isApprovalDecision, MAX_PROMPT_LENGTH } from "../shared/ipc.ts";
 
 let mainWindow: BrowserWindow | null = null;
 let backend: BackendClient | undefined;
@@ -16,6 +16,35 @@ let choosingDirectory = false;
 let selectedDirectory: string | null = null;
 let activeWorkingDirectory: string | null = null;
 let startupFailed = false;
+let approvalRevision = 0;
+
+function approvalSnapshot(): ApprovalSnapshot
+{
+    return {
+        revision: approvalRevision,
+        pending: backend?.pendingApprovals ?? []
+    };
+}
+
+function publishApprovals(): void
+{
+    approvalRevision++;
+
+    if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed())
+        return;
+
+    if (mainWindow.webContents.mainFrame.url === expectedURL)
+    {
+        try
+        {
+            mainWindow.webContents.send("harness:approvals", approvalSnapshot());
+        }
+        catch (error)
+        {
+            console.error("[Main] Approval IPC:", error);
+        }
+    }
+}
 
 function defaultWorkingDirectory(): string {
     return resolve(app.getAppPath(), "workspace");
@@ -33,13 +62,15 @@ function verifySender(event: IpcMainInvokeEvent): void {
     }
 }
 
-ipcMain.handle("harness:status", (event): SessionStatus => {
+ipcMain.handle("harness:status", (event): SessionStatus =>
+{
     verifySender(event);
     return {
         state: quitting ? "stopping" : startInProgress ? "starting" :
             backend?.state ?? (startupFailed ? "error" : "not-started"),
         defaultWorkingDirectory: defaultWorkingDirectory(),
-        workingDirectory: activeWorkingDirectory
+        workingDirectory: activeWorkingDirectory,
+        approvals: approvalSnapshot()
     };
 });
 
@@ -83,7 +114,7 @@ ipcMain.handle("harness:start", async (event, workingDirectory: unknown): Promis
             throw new Error("Рабочая директория не существует или недоступна.");
         }
         if (quitting) throw new Error("Приложение закрывается.");
-        candidate = new BackendClient(app.getAppPath(), workingDirectory);
+        candidate = new BackendClient(app.getAppPath(), workingDirectory, publishApprovals);
         backend = candidate;
         await candidate.waitUntilReady();
         if (quitting || candidate.state !== "idle") {
@@ -110,6 +141,19 @@ ipcMain.handle("harness:send", (event, prompt: unknown) => {
     }
     if (!backend || !activeWorkingDirectory || startInProgress || quitting) throw new Error("Сессия ещё не запущена или закрывается.");
     return backend.run(prompt);
+});
+
+ipcMain.handle("harness:approval-decision", (event, id: unknown, decision: unknown) =>
+{
+    verifySender(event);
+
+    if (typeof id !== "string" || !id || !isApprovalDecision(decision))
+        throw new Error("Некорректное решение подтверждения.");
+
+    if (!backend || quitting)
+        throw new Error("Запрос подтверждения уже недоступен.");
+
+    return backend.respondApproval(id, decision);
 });
 
 ipcMain.handle("harness:open-link", async (event, value: unknown) => {

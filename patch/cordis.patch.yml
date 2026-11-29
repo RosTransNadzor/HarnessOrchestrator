@@ -7,6 +7,12 @@
   config:
     mode: workspace-write
     workspaceRoot: !!js process.cwd()
+  
+- insert:
+    - id: approval
+      name: '@deepseek-ai/dsh-user-approval'
+      config:
+        policy: ask
 
 - id: sessions
   config:

@@ -45,6 +45,14 @@
             <section id="messages" class="messages" aria-label="Диалог" aria-live="polite" hidden>
                 <div id="welcome" class="welcome"><div class="welcome-icon">H</div><h2>Чем займёмся?</h2><p>Задай вопрос, вставь код или попроси агента помочь с проектом.</p></div>
             </section>
+            <section id="approval-panel" class="approval-panel" aria-label="Подтверждения действий" hidden>
+                <div class="approval-heading" role="status">
+                    <span aria-hidden="true">⚠</span>
+                    <strong>Требуется подтверждение</strong>
+                    <span id="approval-count" class="approval-count">0</span>
+                </div>
+                <div id="approval-list" class="approval-list"></div>
+            </section>
             <form id="composer" class="composer" hidden>
                 <textarea id="prompt" aria-label="Сообщение" placeholder="Введите сообщение или вставьте код..." rows="2" maxlength="200000"></textarea>
                 <div class="composer-footer"><span>Shift + Enter — новая строка</span><button id="send" class="send" type="submit" title="Отправить" aria-label="Отправить" disabled>↑</button></div>

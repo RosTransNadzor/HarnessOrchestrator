@@ -69,3 +69,19 @@ export interface GitHistoryArgs
     start_line?: number;
     end_line?: number;
 }
+
+export interface GitBranchArgs
+{
+    action: "create" | "switch" | "checkout";
+    target: string;
+    from?: string;
+}
+
+export type GitApprovalOutcome = "allowed-once" | "rejected" | "cancelled" | "unavailable";
+
+export type GitApproval = (reason: string) => Promise<GitApprovalOutcome>;
+
+export type GitPrepareArgv = (
+    argv: readonly string[],
+    signal: AbortSignal
+) => Promise<readonly string[]>;

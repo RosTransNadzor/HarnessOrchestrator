@@ -11,7 +11,17 @@ export type GitErrorCode =
     | "GIT_INVALID_ARGS"
     | "GIT_REF_NOT_FOUND"
     | "GIT_FILE_NOT_FOUND"
-    | "GIT_BINARY_FILE";
+    | "GIT_BINARY_FILE"
+    | "GIT_PROTECTED_BRANCH"
+    | "GIT_DIRTY_WORKTREE"
+    | "GIT_BRANCH_EXISTS"
+    | "GIT_BRANCH_NOT_FOUND"
+    | "GIT_APPROVAL_REJECTED"
+    | "GIT_APPROVAL_CANCELLED"
+    | "GIT_APPROVAL_UNAVAILABLE"
+    | "GIT_STALE_STATE"
+    | "GIT_SANDBOX_READ_ONLY"
+    | "GIT_OPERATION_IN_PROGRESS";
 
 export class GitError extends Error
 {

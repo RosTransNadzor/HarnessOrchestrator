@@ -1,9 +1,11 @@
-import { realpath } from "node:fs/promises";
-import { isAbsolute, relative, sep, win32 } from "node:path";
+import { realpath, lstat, mkdtemp, rm } from "node:fs/promises";
+import { isAbsolute, relative, sep, win32, join } from "node:path";
+import { tmpdir } from "node:os";
+import { assertBranchAllowed, assertBranchNameAllowed, validateBranchArgs } from "./policy.ts";
 import type { ResolvedConfig } from "./config.ts";
 import { GitError } from "./errors.ts";
 import type { GitExecutor } from "./executor.ts";
-import type { GitBranches, GitChange, GitCommandResult, GitDiffArgs, GitHistoryArgs, GitState, GitStatus } from "./types.ts";
+import type { GitApproval, GitBranchArgs, GitBranches, GitChange, GitCommandResult, GitDiffArgs, GitHistoryArgs, GitPrepareArgv, GitState, GitStatus } from "./types.ts";
 
 function emptyState(available: boolean): GitState
 {
@@ -128,8 +130,18 @@ export function parseStatus(
     return { state, files };
 }
 
+interface BranchPlan
+{
+    root: string;
+    state: GitState;
+    files: GitChange[];
+    commit: string | null;
+}
+
 export class GitService
 {
+    private readonly activeBranches = new Set<string>();
+
     private readonly executor: GitExecutor;
     private readonly config: ResolvedConfig;
 
@@ -496,6 +508,274 @@ export class GitService
         const output = checked(await this.executor.execute(root, args, signal));
 
         return output || "No lines to annotate.";
+    }
+
+    async changeBranch(
+        cwd: string,
+        args: GitBranchArgs,
+        approve: GitApproval,
+        signal?: AbortSignal,
+        assertWritable: () => void = () => {},
+        prepareMutation?: GitPrepareArgv
+    ): Promise<GitStatus>
+    {
+        validateBranchArgs(args);
+        assertBranchNameAllowed(args, this.config.protectedBranches);
+        assertWritable();
+
+        const plan = await this.prepareBranch(cwd, args, signal);
+
+        if (this.activeBranches.has(plan.root))
+            throw new GitError("GIT_OPERATION_IN_PROGRESS", "A Git branch operation is already pending.");
+
+        this.activeBranches.add(plan.root);
+
+        try
+        {
+            const reason = [
+                `Git ${args.action}: ${JSON.stringify(args.target)}`,
+                `Repository: ${JSON.stringify(plan.root)}`,
+                `Current branch: ${plan.state.branch ?? "detached HEAD"}`,
+                `Current commit: ${plan.state.commit ?? "none"}`,
+                `Target commit: ${plan.commit ?? "unborn branch"}`,
+                plan.state.dirty ? "Existing local changes will be preserved." : "Working tree is clean."
+            ].join("\n");
+
+            signal?.throwIfAborted();
+            const outcome = await approve(reason);
+
+            switch (outcome)
+            {
+                case "allowed-once":
+                    break;
+
+                case "rejected":
+                    throw new GitError("GIT_APPROVAL_REJECTED", "User rejected the branch operation.");
+
+                case "cancelled":
+                    throw new GitError("GIT_APPROVAL_CANCELLED", "Branch approval was cancelled.");
+
+                default:
+                    throw new GitError("GIT_APPROVAL_UNAVAILABLE", "Branch approval is unavailable.");
+            }
+
+            signal?.throwIfAborted();
+            assertWritable();
+
+            let current: BranchPlan;
+
+            try
+            {
+                current = await this.prepareBranch(cwd, args, signal);
+            }
+            catch (cause)
+            {
+                signal?.throwIfAborted();
+                throw new GitError("GIT_STALE_STATE", "Repository no longer matches the approved operation.", { cause });
+            }
+
+            if (JSON.stringify(plan) !== JSON.stringify(current))
+                throw new GitError("GIT_STALE_STATE", "Repository changed during approval. Request a new approval.");
+
+            assertWritable();
+            signal?.throwIfAborted();
+
+            const hooks = await mkdtemp(join(tmpdir(), "harness-git-hooks-"));
+
+            try
+            {
+                const command = [
+                    "-c", `core.hooksPath=${hooks}`,
+                    "-c", "protocol.allow=never",
+                    "switch", "--no-guess", "--no-recurse-submodules", "--no-overwrite-ignore"
+                ];
+
+                switch (args.action)
+                {
+                    case "create":
+                        command.push("--no-track", "-c", args.target);
+
+                        if (plan.commit !== plan.state.commit && plan.commit !== null)
+                            command.push(plan.commit);
+                        break;
+
+                    case "switch":
+                        command.push("--", args.target);
+                        break;
+
+                    case "checkout":
+                        command.push("--detach", plan.commit!);
+                        break;
+                }
+
+                checked(await this.executor.execute(plan.root, command, signal, undefined, prepareMutation));
+            }
+            finally
+            {
+                await rm(hooks, { recursive: true, force: true });
+            }
+
+            return await this.getStatus(plan.root, signal);
+        }
+        finally
+        {
+            this.activeBranches.delete(plan.root);
+        }
+    }
+
+    private async prepareBranch(cwd: string, args: GitBranchArgs, signal?: AbortSignal): Promise<BranchPlan>
+    {
+        const status = await this.getStatus(cwd, signal);
+        const { state } = status;
+
+        if (!state.available)
+            throw new GitError("GIT_NOT_INSTALLED", "Git is not installed.");
+
+        if (!state.repositoryRoot)
+            throw new GitError("GIT_NOT_INITIALIZED", "No Git repository. Ask the user to initialize it.");
+
+        const root = state.repositoryRoot;
+        await this.assertLocalRepository(root, signal);
+
+        let commit = state.commit;
+
+        if (args.action === "checkout")
+        {
+            commit = await this.resolveCommit(root, args.target, signal);
+        }
+        else
+        {
+            const validated = await this.executor.execute(root, ["check-ref-format", "--branch", args.target], signal);
+
+            if (validated.exitCode !== 0 || validated.stdout.trim() !== args.target)
+                throw new GitError("GIT_INVALID_ARGS", "Invalid local branch name.");
+
+            const refs = checked(await this.executor.execute(
+                root, ["for-each-ref", "--format=%(refname)", "refs/heads"], signal
+            )).split(/\r?\n/).filter(Boolean);
+
+            const ref = `refs/heads/${args.target}`;
+
+            if (args.action === "create")
+            {
+                if (refs.some(value => value.toLowerCase() === ref.toLowerCase()) || state.branch === args.target)
+                    throw new GitError("GIT_BRANCH_EXISTS", "The target branch already exists.");
+
+                if (args.from !== undefined)
+                    commit = await this.resolveCommit(root, args.from, signal);
+            }
+            else
+            {
+                if (!refs.includes(ref))
+                    throw new GitError("GIT_BRANCH_NOT_FOUND", "Local branch does not exist.");
+
+                commit = await this.resolveCommit(root, ref, signal);
+            }
+        }
+
+        assertBranchAllowed(args, state, commit);
+        await this.assertSafeBranchTree(root, commit, signal);
+
+        return { root, state, files: status.files, commit };
+    }
+
+    private async assertLocalRepository(root: string, signal?: AbortSignal): Promise<void>
+    {
+        const gitDir = join(root, ".git");
+        const metadata = await lstat(gitDir);
+
+        if (!metadata.isDirectory() || metadata.isSymbolicLink())
+            throw new GitError("GIT_UNSAFE_REPOSITORY", "Branch operations require a standalone local repository.");
+
+        const common = checked(await this.executor.execute(
+            root, ["rev-parse", "--path-format=absolute", "--git-common-dir"], signal
+        )).replace(/\r?\n$/, "");
+
+        if (relative(await realpath(gitDir), await realpath(common)) !== "")
+            throw new GitError("GIT_UNSAFE_REPOSITORY", "External Git metadata is not supported for branch changes.");
+
+        for (const name of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer", "BISECT_START"])
+        {
+            try
+            {
+                await lstat(join(gitDir, name));
+            }
+            catch (error)
+            {
+                if ((error as NodeJS.ErrnoException).code === "ENOENT")
+                    continue;
+
+                throw error;
+            }
+
+            throw new GitError("GIT_OPERATION_IN_PROGRESS", "Finish the existing Git operation before switching branches.");
+        }
+    }
+
+    private async assertSafeBranchTree(root: string, commit: string | null, signal?: AbortSignal): Promise<void>
+    {
+        const sparse = await this.executor.execute(
+            root, ["config", "--bool", "--get", "core.sparseCheckout"], signal
+        );
+
+        if (sparse.exitCode === 0 && sparse.stdout.trim() === "true")
+            throw new GitError("GIT_UNSAFE_REPOSITORY", "Sparse checkout is not supported for branch changes.");
+
+        if (sparse.exitCode !== 0 && (sparse.exitCode !== 1 || sparse.stderr.trim()))
+            checked(sparse);
+
+        const tracked = checked(await this.executor.execute(root, ["ls-files", "-v", "-z"], signal));
+
+        if (tracked.split("\0").some(record => /^[Sa-z] /.test(record)))
+            throw new GitError("GIT_UNSAFE_REPOSITORY", "Sparse or assume-unchanged files are not supported for branch changes.");
+
+        const index = checked(await this.executor.execute(root, ["ls-files", "--stage", "-z"], signal));
+        const tree = commit === null ? "" : checked(await this.executor.execute(
+            root, ["ls-tree", "-r", "-z", commit], signal
+        ));
+
+        if ([index, tree].some(output => output.split("\0").some(record => record.startsWith("160000 "))))
+            throw new GitError("GIT_UNSAFE_REPOSITORY", "Submodules are not supported for branch changes yet.");
+
+        const filters = await this.executor.execute(
+            root, ["config", "--null", "--name-only", "--get-regexp", "^filter\\..*\\.(clean|smudge|process)$"], signal
+        );
+
+        if (filters.exitCode === 1 && !filters.stderr.trim())
+            return;
+
+        const names = new Set(checked(filters).split("\0").filter(Boolean)
+            .map(key => key.slice(7, key.lastIndexOf("."))));
+
+        const paths = [...new Set([
+            ...index.split("\0").filter(Boolean).map(record => record.slice(record.indexOf("\t") + 1)),
+            ...tree.split("\0").filter(Boolean).map(record => record.slice(record.indexOf("\t") + 1))
+        ])];
+
+        if (paths.length === 0)
+            return;
+
+        for (const source of [undefined, commit ?? undefined])
+        {
+            const command = ["check-attr", "-z", "--stdin"];
+
+            if (source !== undefined)
+                command.push(`--source=${source}`);
+
+            command.push("filter");
+
+            const output = checked(await this.executor.execute(root, command, signal, paths.join("\0") + "\0"));
+            const fields = output.split("\0");
+
+            if (fields.pop() !== "" || fields.length !== paths.length * 3)
+                throw new GitError("GIT_INVALID_OUTPUT", "Incomplete Git attribute output.");
+
+            for (let i = 0; i < fields.length; i += 3)
+            {
+                if (fields[i + 1] !== "filter" || names.has(fields[i + 2]))
+                    throw new GitError("GIT_UNSAFE_REPOSITORY", "Branch changes with external Git filters are not supported yet.");
+            }
+        }
     }
 
     async getState(cwd: string, signal?: AbortSignal): Promise<GitState>

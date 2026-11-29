@@ -6,10 +6,11 @@ import { GitExecutor } from "./executor.ts";
 import { GitService } from "./service.ts";
 import { createStatusTool } from "./tools/status.ts";
 import { createDiffTool } from "./tools/diff.ts";
+import { createBranchTool } from "./tools/branch.ts";
 import { createHistoryTool } from "./tools/history.ts";
 
 export const name = "git";
-export const inject = ["tools", "subprocess", "workingDirectory"];
+export const inject = ["tools", "subprocess", "workingDirectory", "sandboxPolicy", "sandbox"];
 
 export function apply(ctx: Context, config: Config = {}): void
 {
@@ -25,4 +26,7 @@ export function apply(ctx: Context, config: Config = {}): void
 
     if (resolved.tools.history)
         ctx.tools.register(createHistoryTool(ctx, service, resolved));
+
+    if (resolved.tools.branch)
+        ctx.tools.register(createBranchTool(ctx, service, resolved));
 }

@@ -1,5 +1,6 @@
 import { marked } from "marked";
 import DOMPurify from "dompurify";
+import { createApprovalPanel } from "./approvals.ts";
 import type { AgentState, SessionStatus } from "../shared/ipc.ts";
 
 function get<T extends HTMLElement>(id: string): T {
@@ -17,6 +18,9 @@ const connectionText = get("connection-text");
 const stats = get("stats");
 const agent = get("agent");
 const api = window.harness;
+const approvalPanel = api
+    ? createApprovalPanel(api, get("approval-panel"), get("approval-list"), get("approval-count"))
+    : undefined;
 const setup = get("setup");
 const selectedPath = get("selected-path");
 const directoryHint = get("directory-hint");
@@ -91,7 +95,10 @@ function activateSession(directory: string): void {
     }
 }
 
-function applyStatus(status: SessionStatus): void {
+function applyStatus(status: SessionStatus): void
+{
+    approvalPanel?.apply(status.approvals);
+
     defaultDirectory = status.defaultWorkingDirectory;
     if (status.workingDirectory !== null) activateSession(status.workingDirectory);
     showState(status.state);
@@ -248,4 +255,8 @@ updateSetup();
 updateButton();
 void refreshStatus();
 const timer = window.setInterval(() => { void refreshStatus(); }, 1000);
-window.addEventListener("pagehide", () => window.clearInterval(timer), { once: true });
+window.addEventListener("pagehide", () =>
+{
+    window.clearInterval(timer);
+    approvalPanel?.unsubscribe();
+}, { once: true });

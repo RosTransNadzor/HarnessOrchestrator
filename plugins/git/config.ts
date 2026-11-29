@@ -10,6 +10,7 @@ export interface Config
         status?: boolean;
         diff?: boolean;
         history?: boolean;
+        branch?: boolean;
     };
 }
 
@@ -25,6 +26,7 @@ export interface ResolvedConfig
         status: boolean;
         diff: boolean;
         history: boolean;
+        branch: boolean;
     };
 }
 
@@ -39,7 +41,8 @@ export function resolveConfig(config: Config = {}): ResolvedConfig
         tools: {
             status: config.tools?.status ?? true,
             diff: config.tools?.diff ?? true,
-            history: config.tools?.history ?? true
+            history: config.tools?.history ?? true,
+            branch: config.tools?.branch ?? false
         }
     };
 
@@ -79,7 +82,8 @@ export function resolveConfig(config: Config = {}): ResolvedConfig
 
     if (typeof result.tools.status !== "boolean"
         || typeof result.tools.diff !== "boolean"
-        || typeof result.tools.history !== "boolean")
+        || typeof result.tools.history !== "boolean"
+        || typeof result.tools.branch !== "boolean")
     {
         throw new Error("git: tool switches must be boolean");
     }

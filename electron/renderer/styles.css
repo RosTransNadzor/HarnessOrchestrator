@@ -14,7 +14,7 @@ button:disabled { cursor: default; opacity: .45; }
 .session { display: grid; gap: 4px; background: #353743; border-radius: 7px; padding: 10px; }
 .session span { font-size: 12px; color: var(--muted); }
 .settings { margin-top: auto; align-self: flex-start; padding: 8px 0; background: transparent; border: 0; color: inherit; }
-.main { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; padding: 0 18px 16px; min-width: 0; min-height: 0; }
+.main { display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; padding: 0 18px 16px; min-width: 0; min-height: 0; }
 .header { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--line); padding: 16px 0; }
 h1 { font-size: 16px; font-weight: 650; margin: 0; }
 .header p { margin: 4px 0 0; font-size: 12px; color: var(--muted); }
@@ -85,3 +85,141 @@ textarea::placeholder { color: #a5a7b2; }
 .start-session:not(:disabled):hover { background: #679bdb; }
 .setup-error { margin: 4px 0 0; color: #f1a0a0; border: 1px solid #704e55; background: #362c35; padding: 10px; border-radius: 7px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
 @media (max-width: 680px) { .directory-picker { padding: 9px; gap: 7px; } .directory-picker > svg { display: none; } }
+
+.approval-panel
+{
+    grid-row: 3;
+    width: 100%;
+    max-width: 850px;
+    max-height: 42vh;
+    overflow-y: auto;
+    margin: 0 auto 10px;
+    border: 1px solid #796343;
+    border-radius: 10px;
+    background: #302e35;
+    scrollbar-color: #796343 transparent;
+}
+
+.approval-heading
+{
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: #e1ba7b;
+    padding: 10px 12px;
+    border-bottom: 1px solid #554b40;
+    font-size: 13px;
+}
+
+.approval-count
+{
+    margin-left: auto;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.approval-list
+{
+    display: grid;
+}
+
+.approval-card
+{
+    min-width: 0;
+    padding: 12px;
+    overflow-wrap: anywhere;
+}
+
+.approval-card + .approval-card
+{
+    border-top: 1px solid #554b40;
+}
+
+.approval-card h3
+{
+    font-family: Consolas, "Cascadia Code", monospace;
+    font-size: 14px;
+    margin: 0 0 8px;
+}
+
+.approval-reason
+{
+    white-space: pre-wrap;
+    line-height: 1.5;
+    margin: 0 0 10px;
+    max-height: 120px;
+    overflow-y: auto;
+}
+
+.approval-details
+{
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 4px 10px;
+    color: var(--muted);
+    font-size: 11px;
+    margin: 0 0 12px;
+}
+
+.approval-details dd
+{
+    margin: 0;
+    font-family: Consolas, "Cascadia Code", monospace;
+}
+
+.approval-actions
+{
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+}
+
+.approval-action
+{
+    border: 1px solid #615e69;
+    border-radius: 6px;
+    padding: 7px 10px;
+    background: #393944;
+    color: inherit;
+    font-size: 12px;
+}
+
+.approval-action.allow
+{
+    background: #416b9b;
+    border-color: #628bbd;
+    color: #fff;
+}
+
+.approval-action.reject
+{
+    color: #f0b1b1;
+    border-color: #80575d;
+}
+
+.approval-action:not(:disabled):hover
+{
+    filter: brightness(1.15);
+}
+
+.approval-error, .approval-waiting
+{
+    font-size: 12px;
+    margin: 8px 0 0;
+    color: var(--muted);
+}
+
+.approval-error
+{
+    color: #f1a0a0;
+}
+
+.messages
+{
+    grid-row: 2;
+}
+
+.composer
+{
+    grid-row: 4;
+}

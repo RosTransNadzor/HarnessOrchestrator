@@ -146,7 +146,9 @@ async function fixture(t: TestContext, init = true)
 
     if (init)
     {
-        git(dir, "init", "-b", "main");
+        git(dir, "init", "-b", "main", "--template=");
+        git(dir, "config", "core.hooksPath", join(dir, ".git", "no-hooks"));
+        git(dir, "config", "core.autocrlf", "false");
         git(dir, "config", "user.name", "Git Plugin Test");
         git(dir, "config", "user.email", "test@example.invalid");
         git(dir, "config", "commit.gpgsign", "false");
@@ -167,7 +169,8 @@ test("executor runs real git and captures exit facts", async t =>
     const { dir, executor } = await fixture(t, false);
     const ok = await executor.execute(dir, ["--version"]);
 
-    assert.equal(ok.exitCode, 0); assert.match(ok.stdout, /^git version /);
+    assert.equal(ok.exitCode, 0);
+    assert.match(ok.stdout, /^git version /);
     const failure = await executor.execute(dir, ["not-a-real-command"]);
 
     assert.notEqual(failure.exitCode, 0);
@@ -247,7 +250,8 @@ test("rename and branches including remote tracking refs", async t =>
     const { dir, service } = await fixture(t);
     await initialCommit(dir);
 
-    git(dir, "branch", "feature/parser"); git(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
+    git(dir, "branch", "feature/parser");
+    git(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
     git(dir, "mv", "file.txt", "renamed file.txt");
 
     const status = await service.getStatus(dir);
@@ -760,4 +764,300 @@ test("history config validation and rendering marks truncated output", () =>
     assert.equal(clipped.length, 1000);
     assert.match(clipped, /^commit abc/);
     assert.match(clipped, /\[History output truncated\./);
+});
+
+test("branch create requires approval and preserves dirty files and index", async t =>
+{
+    const { dir, service } = await fixture(t);
+    await initialCommit(dir);
+
+    await writeFile(join(dir, "file.txt"), "staged\n");
+    git(dir, "add", "--", "file.txt");
+    await writeFile(join(dir, "file.txt"), "worktree\n");
+    await writeFile(join(dir, "notes.txt"), "untracked\n");
+
+    const before = await service.getStatus(dir);
+    const staged = git(dir, "diff", "--cached");
+    let calls = 0;
+
+    const result = await service.changeBranch(dir, {
+        action: "create",
+        target: "feature/approval"
+    }, async reason =>
+    {
+        calls++;
+        assert.match(reason, /feature\/approval/);
+        assert.ok(reason.includes(before.state.commit!));
+        assert.match(reason, /preserved/);
+        assert.equal(git(dir, "branch", "--show-current").trim(), "main");
+
+        return "allowed-once";
+    });
+
+    assert.equal(calls, 1);
+    assert.equal(result.state.branch, "feature/approval");
+    assert.equal(result.state.commit, before.state.commit);
+    assert.deepEqual(result.files, before.files);
+    assert.equal(git(dir, "diff", "--cached"), staged);
+    assert.equal(await readFile(join(dir, "file.txt"), "utf8"), "worktree\n");
+    assert.equal(await readFile(join(dir, "notes.txt"), "utf8"), "untracked\n");
+});
+
+test("rejected, cancelled and unavailable approval never create a branch", async t =>
+{
+    const { dir, service } = await fixture(t);
+    await initialCommit(dir);
+
+    const before = await service.getStatus(dir);
+    const outcomes = [
+        ["rejected", "GIT_APPROVAL_REJECTED"],
+        ["cancelled", "GIT_APPROVAL_CANCELLED"],
+        ["unavailable", "GIT_APPROVAL_UNAVAILABLE"]
+    ] as const;
+
+    for (const [outcome, code] of outcomes)
+    {
+        let calls = 0;
+
+        await assert.rejects(service.changeBranch(dir, {
+            action: "create",
+            target: "feature/denied"
+        }, async () =>
+        {
+            calls++;
+            return outcome;
+        }), { code });
+
+        assert.equal(calls, 1);
+        assert.deepEqual(await service.getStatus(dir), before);
+        assert.deepEqual((await service.getBranches(dir)).local, ["main"]);
+    }
+});
+
+test("switch, detached checkout and create from explicit revision ask independently", async t =>
+{
+    const { dir, service } = await fixture(t);
+    await initialCommit(dir);
+
+    const base = git(dir, "rev-parse", "HEAD").trim();
+    git(dir, "switch", "-c", "feature/source");
+    await writeFile(join(dir, "file.txt"), "feature version\n");
+    git(dir, "add", "--", "file.txt");
+    git(dir, "-c", `core.hooksPath=${join(dir, ".git", "no-hooks")}`, "commit", "-m", "feature");
+
+    const feature = git(dir, "rev-parse", "HEAD").trim();
+    let calls = 0;
+    const approve = async () =>
+    {
+        calls++;
+        return "allowed-once" as const;
+    };
+
+    const main = await service.changeBranch(dir, { action: "switch", target: "main" }, approve);
+
+    assert.equal(main.state.branch, "main");
+    assert.equal(main.state.commit, base);
+    assert.equal(await readFile(join(dir, "file.txt"), "utf8"), "original\n");
+
+    const detached = await service.changeBranch(dir, { action: "checkout", target: feature }, approve);
+
+    assert.equal(detached.state.detached, true);
+    assert.equal(detached.state.commit, feature);
+    assert.equal(detached.state.branch, null);
+
+    const created = await service.changeBranch(dir, {
+        action: "create",
+        target: "feature/from-base",
+        from: base
+    }, approve);
+
+    assert.equal(created.state.branch, "feature/from-base");
+    assert.equal(created.state.commit, base);
+    assert.equal(calls, 3);
+    assert.equal(git(dir, "rev-parse", "main").trim(), base);
+    assert.equal(git(dir, "rev-parse", "feature/source").trim(), feature);
+});
+
+test("protected names, dirty switch and invalid targets fail without approval", async t =>
+{
+    const { dir, service } = await fixture(t);
+    await initialCommit(dir);
+
+    git(dir, "branch", "feature/source");
+    await writeFile(join(dir, "file.txt"), "dirty\n");
+
+    let calls = 0;
+    const approve = async () =>
+    {
+        calls++;
+        return "allowed-once" as const;
+    };
+
+    await assert.rejects(service.changeBranch(dir, {
+        action: "create", target: "master"
+    }, approve), { code: "GIT_PROTECTED_BRANCH" });
+
+    await assert.rejects(service.changeBranch(dir, {
+        action: "switch", target: "feature/source"
+    }, approve), { code: "GIT_DIRTY_WORKTREE" });
+
+    await assert.rejects(service.changeBranch(dir, {
+        action: "create", target: "feature/source"
+    }, approve), { code: "GIT_BRANCH_EXISTS" });
+
+    await assert.rejects(service.changeBranch(dir, {
+        action: "switch", target: "origin/missing"
+    }, approve), { code: "GIT_BRANCH_NOT_FOUND" });
+
+    await assert.rejects(service.changeBranch(dir, {
+        action: "create", target: "-f"
+    }, approve), { code: "GIT_INVALID_ARGS" });
+
+    assert.equal(calls, 0);
+    assert.equal((await service.getState(dir)).branch, "main");
+    assert.equal(await readFile(join(dir, "file.txt"), "utf8"), "dirty\n");
+});
+
+test("stale approved branch target is rejected before switch", async t =>
+{
+    const { dir, service } = await fixture(t);
+    await initialCommit(dir);
+
+    const base = git(dir, "rev-parse", "HEAD").trim();
+    git(dir, "branch", "feature/target");
+    git(dir, "switch", "-c", "feature/other");
+    git(dir, "-c", `core.hooksPath=${join(dir, ".git", "no-hooks")}`, "commit", "--allow-empty", "-m", "other");
+
+    const other = git(dir, "rev-parse", "HEAD").trim();
+    git(dir, "switch", "main");
+
+    await assert.rejects(service.changeBranch(dir, {
+        action: "switch", target: "feature/target"
+    }, async () =>
+    {
+        git(dir, "update-ref", "refs/heads/feature/target", other);
+        return "allowed-once";
+    }), { code: "GIT_STALE_STATE" });
+
+    const state = await service.getState(dir);
+
+    assert.equal(state.branch, "main");
+    assert.equal(state.commit, base);
+});
+
+test("sandbox policy can block before approval and after the decision", async t =>
+{
+    const { dir, service } = await fixture(t);
+    await initialCommit(dir);
+
+    let writable = false;
+    let calls = 0;
+
+    const assertWritable = () =>
+    {
+        if (!writable)
+            throw new Error("read-only");
+    };
+
+    const approve = async () =>
+    {
+        calls++;
+        writable = false;
+        return "allowed-once" as const;
+    };
+
+    const args = { action: "create", target: "feature/blocked" } as const;
+
+    await assert.rejects(service.changeBranch(dir, args, approve, undefined, assertWritable), /read-only/);
+    assert.equal(calls, 0);
+
+    writable = true;
+
+    await assert.rejects(service.changeBranch(dir, args, approve, undefined, assertWritable), /read-only/);
+    assert.equal(calls, 1);
+    assert.equal((await service.getState(dir)).branch, "main");
+});
+
+test("mutation argv is prepared only after an allowed approval", async t =>
+{
+    const { dir, service } = await fixture(t);
+    await initialCommit(dir);
+
+    let prepared = 0;
+    const prepare = async (argv: readonly string[]) =>
+    {
+        prepared++;
+        assert.ok(argv.includes("switch"));
+        return argv;
+    };
+
+    const args = { action: "create", target: "feature/prepared" } as const;
+
+    await assert.rejects(service.changeBranch(
+        dir, args, async () => "rejected", undefined, undefined, prepare
+    ), { code: "GIT_APPROVAL_REJECTED" });
+
+    assert.equal(prepared, 0);
+
+    const result = await service.changeBranch(
+        dir, args, async () => "allowed-once", undefined, undefined, prepare
+    );
+
+    assert.equal(prepared, 1);
+    assert.equal(result.state.branch, "feature/prepared");
+});
+
+test("mutation preparation failure never falls back to direct Git", async t =>
+{
+    const { dir, service } = await fixture(t);
+    await initialCommit(dir);
+
+    await assert.rejects(service.changeBranch(dir, {
+        action: "create", target: "feature/no-fallback"
+    }, async () => "allowed-once", undefined, undefined, async () =>
+    {
+        throw new Error("sandbox unavailable");
+    }), /sandbox unavailable/);
+
+    assert.deepEqual((await service.getBranches(dir)).local, ["main"]);
+});
+
+test("unborn repository can create a working branch with approval", async t =>
+{
+    const { dir, service } = await fixture(t);
+    await writeFile(join(dir, "file.txt"), "uncommitted\n");
+
+    const state = await service.changeBranch(dir, {
+        action: "create", target: "feature/bootstrap"
+    }, async () => "allowed-once");
+
+    assert.equal(state.state.branch, "feature/bootstrap");
+    assert.equal(state.state.commit, null);
+    assert.equal(state.state.changes.untracked, 1);
+});
+
+test("target revision with external smudge filter is refused before approval", async t =>
+{
+    const { dir, service } = await fixture(t);
+    await initialCommit(dir);
+
+    git(dir, "switch", "-c", "feature/filter");
+    await writeFile(join(dir, ".gitattributes"), "file.txt filter=external\n");
+    git(dir, "add", "--", ".gitattributes");
+    git(dir, "-c", `core.hooksPath=${join(dir, ".git", "no-hooks")}`, "commit", "-m", "filter attributes");
+    git(dir, "switch", "main");
+    git(dir, "config", "filter.external.smudge", "unexpected-external-program");
+
+    let calls = 0;
+
+    await assert.rejects(service.changeBranch(dir, {
+        action: "switch", target: "feature/filter"
+    }, async () =>
+    {
+        calls++;
+        return "allowed-once";
+    }), { code: "GIT_UNSAFE_REPOSITORY" });
+
+    assert.equal(calls, 0);
+    assert.equal((await service.getState(dir)).branch, "main");
 });
