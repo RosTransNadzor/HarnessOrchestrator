@@ -77,6 +77,18 @@ export interface GitBranchArgs
     from?: string;
 }
 
+export interface GitCommitArgs
+{
+    message: string;
+    files: string[];
+}
+
+export interface GitCommitResult extends GitStatus
+{
+    createdCommit: string;
+    committedBranch: string;
+}
+
 export type GitApprovalOutcome = "allowed-once" | "rejected" | "cancelled" | "unavailable";
 
 export type GitApproval = (reason: string) => Promise<GitApprovalOutcome>;

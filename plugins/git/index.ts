@@ -7,6 +7,7 @@ import { GitService } from "./service.ts";
 import { createStatusTool } from "./tools/status.ts";
 import { createDiffTool } from "./tools/diff.ts";
 import { createBranchTool } from "./tools/branch.ts";
+import { createCommitTool } from "./tools/commit.ts";
 import { createHistoryTool } from "./tools/history.ts";
 
 export const name = "git";
@@ -29,4 +30,7 @@ export function apply(ctx: Context, config: Config = {}): void
 
     if (resolved.tools.branch)
         ctx.tools.register(createBranchTool(ctx, service, resolved));
+
+    if (resolved.tools.commit)
+        ctx.tools.register(createCommitTool(ctx, service, resolved));
 }

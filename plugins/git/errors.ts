@@ -21,7 +21,10 @@ export type GitErrorCode =
     | "GIT_APPROVAL_UNAVAILABLE"
     | "GIT_STALE_STATE"
     | "GIT_SANDBOX_READ_ONLY"
-    | "GIT_OPERATION_IN_PROGRESS";
+    | "GIT_OPERATION_IN_PROGRESS"
+    | "GIT_DETACHED_HEAD"
+    | "GIT_INDEX_NOT_EMPTY"
+    | "GIT_IDENTITY_REQUIRED";
 
 export class GitError extends Error
 {

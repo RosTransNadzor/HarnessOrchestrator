@@ -1061,3 +1061,538 @@ test("target revision with external smudge filter is refused before approval", a
     assert.equal(calls, 0);
     assert.equal((await service.getState(dir)).branch, "main");
 });
+
+test("commit stages only approved files and preserves unrelated working changes", async t =>
+{
+    const { dir, service } = await fixture(t);
+    await initialCommit(dir);
+    git(dir, "switch", "-c", "feature/commit");
+
+    const parent = git(dir, "rev-parse", "HEAD").trim();
+
+    await writeFile(join(dir, "file.txt"), "approved change\n");
+    await writeFile(join(dir, "new file.txt"), "approved new file\n");
+    await writeFile(join(dir, "unrelated.txt"), "leave untracked\n");
+
+    const before = await readFile(join(dir, ".git", "index"));
+    let calls = 0;
+
+    const result = await service.commit(dir, {
+        message: "Test selected files",
+        files: ["new file.txt", "file.txt"]
+    }, async reason =>
+    {
+        calls++;
+
+        assert.match(reason, /Test selected files/);
+        assert.match(reason, /\+approved change/);
+        assert.match(reason, /approved new file/);
+        assert.ok(!reason.includes("unrelated.txt"));
+        assert.deepEqual(await readFile(join(dir, ".git", "index")), before);
+        assert.equal(git(dir, "rev-parse", "HEAD").trim(), parent);
+
+        return "allowed-once";
+    });
+
+    assert.equal(calls, 1);
+    assert.equal(result.state.branch, "feature/commit");
+    assert.notEqual(result.state.commit, parent);
+    assert.equal(git(dir, "rev-parse", "HEAD^").trim(), parent);
+    assert.equal(git(dir, "log", "-1", "--format=%s").trim(), "Test selected files");
+    assert.equal(git(dir, "show", "HEAD:file.txt"), "approved change\n");
+    assert.equal(git(dir, "show", "HEAD:new file.txt"), "approved new file\n");
+    assert.deepEqual(result.files.map(file => file.path), ["unrelated.txt"]);
+    assert.equal(result.state.changes.staged, 0);
+    assert.equal(git(dir, "rev-parse", "main").trim(), parent);
+});
+
+test("commit rejection, cancellation and unavailable approval preserve HEAD and index", async t =>
+{
+    const { dir, service } = await fixture(t);
+    await initialCommit(dir);
+    git(dir, "switch", "-c", "feature/commit");
+    await writeFile(join(dir, "file.txt"), "pending\n");
+
+    const before = await service.getStatus(dir);
+    const index = await readFile(join(dir, ".git", "index"));
+    const outcomes = [
+        ["rejected", "GIT_APPROVAL_REJECTED"],
+        ["cancelled", "GIT_APPROVAL_CANCELLED"],
+        ["unavailable", "GIT_APPROVAL_UNAVAILABLE"]
+    ] as const;
+
+    for (const [outcome, code] of outcomes)
+    {
+        let calls = 0;
+
+        await assert.rejects(service.commit(dir, {
+            message: "Must not commit",
+            files: ["file.txt"]
+        }, async () =>
+        {
+            calls++;
+            return outcome;
+        }), { code });
+
+        assert.equal(calls, 1);
+        assert.deepEqual(await service.getStatus(dir), before);
+        assert.deepEqual(await readFile(join(dir, ".git", "index")), index);
+        assert.equal(await readFile(join(dir, "file.txt"), "utf8"), "pending\n");
+    }
+});
+
+test("protected branches, detached HEAD and nonempty index are rejected before approval", async t =>
+{
+    const { dir, service } = await fixture(t);
+    await initialCommit(dir);
+    await writeFile(join(dir, "file.txt"), "pending\n");
+
+    const args = { message: "Blocked", files: ["file.txt"] };
+    let calls = 0;
+
+    const approve = async () =>
+    {
+        calls++;
+        return "allowed-once" as const;
+    };
+
+    await assert.rejects(service.commit(dir, args, approve), { code: "GIT_PROTECTED_BRANCH" });
+
+    git(dir, "switch", "-c", "master");
+    await assert.rejects(service.commit(dir, args, approve), { code: "GIT_PROTECTED_BRANCH" });
+
+    git(dir, "switch", "--detach", "HEAD");
+    await assert.rejects(service.commit(dir, args, approve), { code: "GIT_DETACHED_HEAD" });
+
+    git(dir, "switch", "-c", "feature/commit");
+    git(dir, "add", "--", "file.txt");
+
+    const index = await readFile(join(dir, ".git", "index"));
+
+    await assert.rejects(service.commit(dir, args, approve), { code: "GIT_INDEX_NOT_EMPTY" });
+
+    assert.equal(calls, 0);
+    assert.deepEqual(await readFile(join(dir, ".git", "index")), index);
+});
+
+test("commit rejects invalid, duplicate, directory, ignored and unchanged paths", async t =>
+{
+    const { dir, service } = await fixture(t);
+    await initialCommit(dir);
+    git(dir, "switch", "-c", "feature/commit");
+
+    await mkdir(join(dir, "src"));
+    await writeFile(join(dir, "src", "new.txt"), "new\n");
+    await writeFile(join(dir, ".gitignore"), "ignored.txt\n");
+    await writeFile(join(dir, "ignored.txt"), "ignored\n");
+
+    let calls = 0;
+    const approve = async () =>
+    {
+        calls++;
+        return "allowed-once" as const;
+    };
+
+    for (const files of [[], ["../outside"], [".git/config"], ["src"], ["*"],
+        ["file.txt"], ["ignored.txt"], ["src/new.txt", "src/new.txt"], ["C:/file.txt"]])
+    {
+        await assert.rejects(service.commit(dir, { message: "Invalid", files }, approve), {
+            code: "GIT_INVALID_ARGS"
+        });
+    }
+
+    await assert.rejects(service.commit(dir, { message: " ", files: ["src/new.txt"] }, approve), {
+        code: "GIT_INVALID_ARGS"
+    });
+
+    assert.equal(calls, 0);
+});
+
+test("commit rejects content changes during approval even if status is identical", async t =>
+{
+    const { dir, service } = await fixture(t);
+    await initialCommit(dir);
+    git(dir, "switch", "-c", "feature/commit");
+    await writeFile(join(dir, "file.txt"), "before approval\n");
+
+    const before = await service.getStatus(dir);
+    const index = await readFile(join(dir, ".git", "index"));
+
+    await assert.rejects(service.commit(dir, {
+        message: "Stale",
+        files: ["file.txt"]
+    }, async () =>
+    {
+        await writeFile(join(dir, "file.txt"), "after approval\n");
+        return "allowed-once";
+    }), { code: "GIT_STALE_STATE" });
+
+    assert.deepEqual(await service.getStatus(dir), before);
+    assert.deepEqual(await readFile(join(dir, ".git", "index")), index);
+    assert.equal(await readFile(join(dir, "file.txt"), "utf8"), "after approval\n");
+});
+
+test("commit rejects index changes during approval and does not reset user staging", async t =>
+{
+    const { dir, service } = await fixture(t);
+    await initialCommit(dir);
+    git(dir, "switch", "-c", "feature/commit");
+    await writeFile(join(dir, "file.txt"), "selected\n");
+    await writeFile(join(dir, "other.txt"), "staged by user\n");
+
+    const head = git(dir, "rev-parse", "HEAD").trim();
+
+    await assert.rejects(service.commit(dir, { message: "Stale", files: ["file.txt"] }, async () =>
+    {
+        git(dir, "add", "--", "other.txt");
+        return "allowed-once";
+    }), { code: "GIT_STALE_STATE" });
+
+    assert.equal(git(dir, "rev-parse", "HEAD").trim(), head);
+    assert.equal(git(dir, "diff", "--cached", "--name-only").trim(), "other.txt");
+});
+
+test("commit supports deleted tracked files and an initial commit on a working branch", async t =>
+{
+    const { dir, service } = await fixture(t);
+    git(dir, "symbolic-ref", "HEAD", "refs/heads/feature/bootstrap");
+    await writeFile(join(dir, "file.txt"), "initial\n");
+
+    const initial = await service.commit(dir, {
+        message: "Initial commit",
+        files: ["file.txt"]
+    }, async () => "allowed-once");
+
+    assert.ok(initial.state.commit);
+    assert.equal(initial.state.dirty, false);
+
+    await rm(join(dir, "file.txt"));
+
+    const deleted = await service.commit(dir, {
+        message: "Delete file",
+        files: ["file.txt"]
+    }, async reason =>
+    {
+        assert.match(reason, /deleted file mode/);
+        return "allowed-once";
+    });
+
+    assert.equal(deleted.state.dirty, false);
+    assert.equal(git(dir, "ls-tree", "--name-only", "HEAD"), "");
+});
+
+test("commit refuses new files with external clean filters", async t =>
+{
+    const { dir, service } = await fixture(t);
+    await initialCommit(dir);
+    git(dir, "switch", "-c", "feature/commit");
+    git(dir, "config", "filter.test.clean", "unexpected-external-program");
+    await writeFile(join(dir, ".gitattributes"), "new.txt filter=test\n");
+    await writeFile(join(dir, "new.txt"), "filtered\n");
+
+    let calls = 0;
+
+    await assert.rejects(service.commit(dir, { message: "Unsafe", files: ["new.txt"] }, async () =>
+    {
+        calls++;
+        return "allowed-once";
+    }), { code: "GIT_UNSAFE_REPOSITORY" });
+
+    assert.equal(calls, 0);
+});
+
+test("commit sandbox preparation never runs before approval or falls back to direct mutation", async t =>
+{
+    const { dir, service } = await fixture(t);
+    await initialCommit(dir);
+    git(dir, "switch", "-c", "feature/commit");
+    await writeFile(join(dir, "file.txt"), "selected\n");
+
+    const before = await service.getStatus(dir);
+    const index = await readFile(join(dir, ".git", "index"));
+    const args = { message: "Sandbox", files: ["file.txt"] };
+    let prepared = 0;
+
+    const prepare = async () =>
+    {
+        prepared++;
+        throw new Error("sandbox unavailable");
+    };
+
+    await assert.rejects(service.commit(dir, args, async () => "rejected", undefined, undefined, prepare), {
+        code: "GIT_APPROVAL_REJECTED"
+    });
+
+    assert.equal(prepared, 0);
+
+    await assert.rejects(service.commit(dir, args, async () => "allowed-once", undefined, undefined, prepare), /sandbox unavailable/);
+
+    assert.equal(prepared, 1);
+    assert.deepEqual(await service.getStatus(dir), before);
+    assert.deepEqual(await readFile(join(dir, ".git", "index")), index);
+});
+
+test("commit and branch share the mutation lock", async t =>
+{
+    const { dir, service } = await fixture(t);
+    await initialCommit(dir);
+    git(dir, "switch", "-c", "feature/commit");
+    await writeFile(join(dir, "file.txt"), "selected\n");
+
+    await service.commit(dir, { message: "Commit", files: ["file.txt"] }, async () =>
+    {
+        await assert.rejects(service.changeBranch(dir, {
+            action: "create",
+            target: "feature/concurrent"
+        }, async () => "allowed-once"), { code: "GIT_OPERATION_IN_PROGRESS" });
+
+        return "allowed-once";
+    });
+
+    assert.deepEqual((await service.getBranches(dir)).local, ["feature/commit", "main"]);
+});
+
+test("commit refuses read-only policy before asking", async t =>
+{
+    const { dir, service } = await fixture(t);
+    await initialCommit(dir);
+    git(dir, "switch", "-c", "feature/commit");
+    await writeFile(join(dir, "file.txt"), "pending\n");
+
+    let calls = 0;
+
+    await assert.rejects(service.commit(dir, {
+        message: "Read only",
+        files: ["file.txt"]
+    }, async () =>
+    {
+        calls++;
+        return "allowed-once";
+    }, undefined, () =>
+    {
+        throw new Error("read-only");
+    }), /read-only/);
+
+    assert.equal(calls, 0);
+    assert.equal((await service.getState(dir)).changes.staged, 0);
+});
+
+test("commit failure after staging leaves index intact for user review", async t =>
+{
+    const { dir, service } = await fixture(t);
+    await initialCommit(dir);
+    git(dir, "switch", "-c", "feature/commit");
+    await writeFile(join(dir, "file.txt"), "selected\n");
+
+    const head = git(dir, "rev-parse", "HEAD").trim();
+
+    await assert.rejects(service.commit(dir, {
+        message: "Will fail",
+        files: ["file.txt"]
+    }, async () => "allowed-once", undefined, undefined, async argv =>
+    {
+        if (argv.includes("commit-tree"))
+            throw new Error("sandbox failed after staging");
+
+        return argv;
+    }), /sandbox failed after staging/);
+
+    assert.equal(git(dir, "rev-parse", "HEAD").trim(), head);
+    assert.equal(git(dir, "diff", "--cached", "--name-only").trim(), "file.txt");
+    assert.equal(await readFile(join(dir, "file.txt"), "utf8"), "selected\n");
+});
+
+test("commit refuses a tree changed by concurrent staging after index verification", async t =>
+{
+    const { dir, service } = await fixture(t);
+    await initialCommit(dir);
+    git(dir, "switch", "-c", "feature/commit");
+    await writeFile(join(dir, "file.txt"), "selected\n");
+    await writeFile(join(dir, "other.txt"), "external staging\n");
+
+    const head = git(dir, "rev-parse", "HEAD").trim();
+
+    await assert.rejects(service.commit(dir, {
+        message: "Stale tree",
+        files: ["file.txt"]
+    }, async () => "allowed-once", undefined, undefined, async argv =>
+    {
+        if (argv.includes("write-tree"))
+            git(dir, "add", "--", "other.txt");
+
+        return argv;
+    }), { code: "GIT_STALE_STATE" });
+
+    assert.equal(git(dir, "rev-parse", "HEAD").trim(), head);
+    assert.equal(git(dir, "diff", "--cached", "--name-only").trim(), "file.txt\nother.txt");
+});
+
+test("commit compare-and-swap never overwrites an externally moved branch", async t =>
+{
+    const { dir, service } = await fixture(t);
+    await initialCommit(dir);
+    const base = git(dir, "rev-parse", "HEAD").trim();
+
+    git(dir, "switch", "-c", "feature/other");
+    git(dir, "commit", "--allow-empty", "-m", "Other commit");
+    const other = git(dir, "rev-parse", "HEAD").trim();
+
+    git(dir, "switch", "-c", "feature/commit", base);
+    await writeFile(join(dir, "file.txt"), "selected\n");
+
+    await assert.rejects(service.commit(dir, {
+        message: "Stale ref",
+        files: ["file.txt"]
+    }, async () => "allowed-once", undefined, undefined, async argv =>
+    {
+        if (argv.includes("update-ref"))
+            git(dir, "update-ref", "refs/heads/feature/commit", other, base);
+
+        return argv;
+    }), { code: "GIT_COMMAND_FAILED" });
+
+    assert.equal(git(dir, "rev-parse", "refs/heads/feature/commit").trim(), other);
+    assert.equal(git(dir, "rev-parse", "main").trim(), base);
+});
+
+test("commit rejects symbolic branch aliases before approval", async t =>
+{
+    const { dir, service } = await fixture(t);
+    await initialCommit(dir);
+    git(dir, "symbolic-ref", "refs/heads/feature/alias", "refs/heads/main");
+    git(dir, "symbolic-ref", "HEAD", "refs/heads/feature/alias");
+    await writeFile(join(dir, "file.txt"), "selected\n");
+
+    let calls = 0;
+
+    await assert.rejects(service.commit(dir, {
+        message: "Alias",
+        files: ["file.txt"]
+    }, async () =>
+    {
+        calls++;
+        return "allowed-once";
+    }), { code: "GIT_PROTECTED_BRANCH" });
+
+    assert.equal(calls, 0);
+});
+
+test("commit refuses an approval preview that exceeds the configured budget", async t =>
+{
+    const { dir, executor } = await fixture(t);
+    await initialCommit(dir);
+    git(dir, "switch", "-c", "feature/commit");
+    await writeFile(join(dir, "large.txt"), "x".repeat(2000));
+
+    const service = new GitService(executor, resolveConfig({ maxOutputChars: 1000 }));
+    let calls = 0;
+
+    await assert.rejects(service.commit(dir, {
+        message: "Large change",
+        files: ["large.txt"]
+    }, async () =>
+    {
+        calls++;
+        return "allowed-once";
+    }), { code: "GIT_OUTPUT_OVERFLOW" });
+
+    assert.equal(calls, 0);
+    assert.equal((await service.getState(dir)).changes.staged, 0);
+});
+
+test("commit does not execute repository reference-transaction hooks", async t =>
+{
+    const { dir, service } = await fixture(t);
+    await initialCommit(dir);
+    git(dir, "switch", "-c", "feature/commit");
+    await writeFile(join(dir, "file.txt"), "selected\n");
+
+    const hooks = join(dir, ".git", "test-hooks");
+    await mkdir(hooks);
+    await writeFile(join(hooks, "reference-transaction"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    git(dir, "config", "core.hooksPath", hooks);
+
+    const result = await service.commit(dir, {
+        message: "No external hooks",
+        files: ["file.txt"]
+    }, async () => "allowed-once");
+
+    assert.equal(result.createdCommit, result.state.commit);
+    assert.equal(result.committedBranch, "feature/commit");
+    assert.equal(result.state.dirty, false);
+});
+
+test("commit requires configured Git identity", async t =>
+{
+    const { dir, service } = await fixture(t);
+    await initialCommit(dir);
+    git(dir, "switch", "-c", "feature/commit");
+    git(dir, "config", "user.name", "");
+    git(dir, "config", "user.email", "");
+    await writeFile(join(dir, "file.txt"), "selected\n");
+
+    let calls = 0;
+
+    await assert.rejects(service.commit(dir, {
+        message: "Missing identity",
+        files: ["file.txt"]
+    }, async () =>
+    {
+        calls++;
+        return "allowed-once";
+    }), { code: "GIT_IDENTITY_REQUIRED" });
+
+    assert.equal(calls, 0);
+});
+
+test("commit verifies CRLF normalization and binary new-file content", async t =>
+{
+    const { dir, service } = await fixture(t);
+    await initialCommit(dir);
+    git(dir, "switch", "-c", "feature/commit");
+    git(dir, "config", "core.autocrlf", "true");
+
+    await writeFile(join(dir, "file.txt"), "new line\r\n");
+    await writeFile(join(dir, "binary.dat"), Buffer.from([0, 65, 10]));
+
+    const result = await service.commit(dir, {
+        message: "Normalized and binary files",
+        files: ["file.txt", "binary.dat"]
+    }, async reason =>
+    {
+        assert.match(reason, /Base64: AEEK/);
+        return "allowed-once";
+    });
+
+    assert.equal(result.state.dirty, false);
+    assert.equal(git(dir, "show", "HEAD:file.txt"), "new line\n");
+    assert.equal(git(dir, "show", "HEAD:binary.dat"), "\0A\n");
+});
+
+test("commit publishes only to the approved branch if HEAD switches at publication", async t =>
+{
+    const { dir, service } = await fixture(t);
+    await initialCommit(dir);
+    const parent = git(dir, "rev-parse", "HEAD").trim();
+
+    git(dir, "switch", "-c", "feature/commit");
+    await writeFile(join(dir, "file.txt"), "selected\n");
+
+    const result = await service.commit(dir, {
+        message: "Exact branch",
+        files: ["file.txt"]
+    }, async () => "allowed-once", undefined, undefined, async argv =>
+    {
+        if (argv.includes("update-ref"))
+            git(dir, "switch", "main");
+
+        return argv;
+    });
+
+    assert.equal(result.committedBranch, "feature/commit");
+    assert.equal(result.state.branch, "main");
+    assert.equal(result.state.commit, parent);
+    assert.equal(git(dir, "rev-parse", "main").trim(), parent);
+    assert.equal(git(dir, "rev-parse", "feature/commit").trim(), result.createdCommit);
+    assert.equal(git(dir, "show", "feature/commit:file.txt"), "selected\n");
+});
