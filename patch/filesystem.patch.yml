@@ -7,6 +7,11 @@
 - id: filesystem
   disabled: true
 
+# Read-before-write and stale-version protection
+- insert:
+    - id: fs-observation-policy
+      name: '@deepseek-ai/dsh-fs-observation-policy'
+
 # Filesystem tools
 - id: tool-fs
   disabled: false
