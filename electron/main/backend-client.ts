@@ -13,11 +13,22 @@ export class BackendClient {
         reject: (error: Error) => void;
     };
     private closed: Promise<void>;
+    private startup: Promise<void>;
+    private resolveStartup!: () => void;
+    private rejectStartup!: (error: Error) => void;
+    private closePromise?: Promise<void>;
+    private backendShuttingDown = false;
 
-    constructor(projectRoot: string) {
+    constructor(projectRoot: string, workingDirectory?: string) {
+        this.startup = new Promise((resolve, reject) => {
+            this.resolveStartup = resolve;
+            this.rejectStartup = reject;
+        });
         const env = { ...process.env };
         delete env.ELECTRON_RUN_AS_NODE;
-        this.child = spawn("node", [resolve(projectRoot, "electron/backend/index.ts")], {
+        const args = [resolve(projectRoot, "electron/backend/index.ts")];
+        if (workingDirectory !== undefined) args.push(workingDirectory);
+        this.child = spawn("node", args, {
             cwd: projectRoot,
             env,
             stdio: ["ignore", "inherit", "inherit", "ipc"],
@@ -35,11 +46,17 @@ export class BackendClient {
             this.fail();
         });
         this.child.on("message", (message: BackendMessage) => this.receive(message));
+        this.child.once("disconnect", () => this.fail());
     }
 
     get state(): AgentState { return this.currentState; }
 
+    waitUntilReady(): Promise<void> { return this.startup; }
+
     private fail(): void {
+        if (this.currentState === "starting") {
+            this.rejectStartup(new Error("Не удалось запустить Harness. Подробности в терминале."));
+        }
         if (this.currentState !== "stopping") this.currentState = "error";
         this.pending?.reject(new Error("Backend недоступен. Проверь терминал."));
         this.pending = undefined;
@@ -48,8 +65,12 @@ export class BackendClient {
     private receive(message: BackendMessage): void {
         if (!message || typeof message !== "object" || this.currentState === "stopping") return;
         if (message.type === "ready") {
-            if (this.currentState === "starting") this.currentState = "idle";
+            if (this.currentState === "starting") {
+                this.currentState = "idle";
+                this.resolveStartup();
+            }
         } else if (message.type === "fatal") {
+            this.backendShuttingDown = true;
             this.fail();
         } else if (message.type === "result" || message.type === "error") {
             const pending = this.pending;
@@ -79,11 +100,18 @@ export class BackendClient {
         });
     }
 
-    async close(): Promise<void> {
+    close(): Promise<void> {
+        return this.closePromise ??= this.closeInternal();
+    }
+
+    private async closeInternal(): Promise<void> {
+        if (this.currentState === "starting") {
+            this.rejectStartup(new Error("Запуск отменён: приложение закрывается."));
+        }
         this.currentState = "stopping";
         this.pending?.reject(new Error("Приложение закрывается."));
         this.pending = undefined;
-        if (this.child.connected) {
+        if (this.child.connected && !this.backendShuttingDown) {
             const message: BackendRequest = { type: "shutdown" };
             try { this.child.send(message, (error) => { if (error) console.error(error); }); }
             catch (error) { console.error(error); }

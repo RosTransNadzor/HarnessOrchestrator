@@ -1,4 +1,10 @@
-export type AgentState = "starting" | "idle" | "running" | "error" | "stopping";
+export type AgentState = "not-started" | "starting" | "idle" | "running" | "error" | "stopping";
+
+export interface SessionStatus {
+    state: AgentState;
+    defaultWorkingDirectory: string;
+    workingDirectory: string | null;
+}
 
 export interface ChatResult {
     text: string;
@@ -18,7 +24,9 @@ export type BackendMessage =
     | { type: "fatal" };
 
 export interface HarnessAPI {
-    status(): Promise<AgentState>;
+    status(): Promise<SessionStatus>;
+    chooseDirectory(): Promise<string | null>;
+    start(workingDirectory?: string): Promise<string>;
     send(prompt: string): Promise<ChatResult>;
     openLink(url: string): Promise<void>;
 }

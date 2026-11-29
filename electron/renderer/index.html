@@ -13,23 +13,44 @@
             <div class="brand"><span class="brand-icon">H</span> Harness Studio</div>
             <button class="new-chat" disabled title="Пока используется одна сессия">＋ Новый чат</button>
             <div class="section-label">СЕССИИ</div>
-            <div class="session"><strong>Диалог</strong><span>Текущая сессия</span></div>
+            <div id="session-empty" class="session-empty">Нет активной сессии</div>
+            <div id="session-card" class="session" hidden><strong id="session-name">Диалог</strong><span>Текущая сессия</span></div>
             <button class="settings" disabled title="Настройки появятся позже">⚙ Настройки</button>
         </aside>
         <main class="main">
             <header class="header">
-                <div><h1>DeepSeek V4 Flash</h1><p>Polza · sdk-minimal</p></div>
-                <div id="connection" class="connection" data-state="starting"><span class="dot"></span><span id="connection-text">Starting…</span></div>
+                <div class="header-info"><h1>DeepSeek V4 Flash</h1><p>Polza · sdk-minimal</p>
+                    <p id="active-directory" class="active-directory" hidden><span aria-hidden="true">▣</span><span id="active-path"></span><span class="directory-lock" title="Рабочая директория фиксируется при запуске" aria-label="Директория зафиксирована">🔒</span></p>
+                </div>
+                <div id="connection" class="connection" data-state="not-started"><span class="dot"></span><span id="connection-text">Not started</span></div>
             </header>
-            <section id="messages" class="messages" aria-label="Диалог" aria-live="polite">
+            <section id="setup" class="setup" aria-label="Настройка сессии">
+                <div class="setup-content">
+                    <div class="setup-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v1M3 7v12a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V9H3"/><path d="m10 12-3 3 3 3m4-6 3 3-3 3"/></svg></div>
+                    <h2>Новая сессия</h2>
+                    <p class="setup-description">Выберите рабочую директорию агента.</p>
+                    <div class="directory-form">
+                        <span id="directory-label" class="field-label">Рабочая директория</span>
+                        <div class="directory-picker" aria-labelledby="directory-label">
+                            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
+                            <div class="directory-value"><span id="selected-path" class="directory-path">workspace</span><span id="directory-hint" class="directory-hint">Папка проекта по умолчанию</span></div>
+                            <button id="browse-directory" class="secondary-button" type="button" disabled>Обзор…</button>
+                        </div>
+                        <button id="reset-directory" class="reset-directory" type="button" hidden>Вернуть стандартную директорию</button>
+                        <button id="start-session" class="start-session" type="button" disabled><span aria-hidden="true">▷</span> <span id="start-label">Начать сессию</span></button>
+                        <p id="setup-error" class="setup-error" role="alert" hidden></p>
+                    </div>
+                </div>
+            </section>
+            <section id="messages" class="messages" aria-label="Диалог" aria-live="polite" hidden>
                 <div id="welcome" class="welcome"><div class="welcome-icon">H</div><h2>Чем займёмся?</h2><p>Задай вопрос, вставь код или попроси агента помочь с проектом.</p></div>
             </section>
-            <form id="composer" class="composer">
+            <form id="composer" class="composer" hidden>
                 <textarea id="prompt" aria-label="Сообщение" placeholder="Введите сообщение или вставьте код..." rows="2" maxlength="200000"></textarea>
                 <div class="composer-footer"><span>Shift + Enter — новая строка</span><button id="send" class="send" type="submit" title="Отправить" aria-label="Отправить" disabled>↑</button></div>
             </form>
         </main>
-        <footer class="statusbar"><span>Provider: polza</span><span id="stats">События: —</span><span id="agent">Agent: starting</span></footer>
+        <footer class="statusbar"><span>Provider: polza</span><span id="stats">События: —</span><span id="agent">Agent: not-started</span></footer>
     </div>
     <script type="module" src="./main.ts"></script>
 </body>

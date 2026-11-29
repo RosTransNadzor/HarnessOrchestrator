@@ -17,7 +17,12 @@ function send(message: BackendMessage): void {
     }
 }
 
-const startup = service.start();
+// Main passes an absolute path as a single argument, without a shell.
+// No argument means the Core default (workspace).
+const workingDirectory = process.argv[2];
+const startup = Promise.resolve().then(() => workingDirectory === undefined
+    ? service.start()
+    : service.start(workingDirectory));
 
 async function shutdown(): Promise<void> {
     if (stopping) return;
@@ -31,7 +36,7 @@ async function shutdown(): Promise<void> {
         console.error("[Backend] Shutdown:", error);
         process.exitCode = 1;
     } finally {
-        if (process.connected) process.disconnect();
+        if (process.connected) process.disconnect?.();
     }
 }
 

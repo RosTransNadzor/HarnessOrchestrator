@@ -6,13 +6,15 @@ import type {
     RunResult
 } from "@deepseek-ai/dsh-sdk-client";
 
-import { resolve } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 
 export class HarnessService {
 
     private readonly harness: DeepSeekHarness;
 
     private session: HarnessSession | undefined;
+
+    private starting = false;
 
     private busy = false;
 
@@ -53,10 +55,38 @@ export class HarnessService {
         });
     }
 
-    async start(): Promise<void> {
-        await this.harness.start();
+    async start(workingDirectory?: string): Promise<void> {
+        if (this.starting) {
+            throw new Error("Harness session is already starting.");
+        }
 
-        this.session ??= this.harness.session();
+        if (this.session) {
+            if (workingDirectory !== undefined) {
+                throw new Error("Harness session is already started.");
+            }
+
+            return;
+        }
+
+        if (workingDirectory !== undefined && !isAbsolute(workingDirectory)) {
+            throw new Error("Working directory must be an absolute path.");
+        }
+
+        this.starting = true;
+
+        try {
+            await this.harness.start();
+
+            const session = this.harness.session();
+
+            if (workingDirectory !== undefined) {
+                await session.setWorkingDirectory(workingDirectory);
+            }
+
+            this.session = session;
+        } finally {
+            this.starting = false;
+        }
     }
 
     async run(

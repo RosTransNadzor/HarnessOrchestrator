@@ -1,6 +1,6 @@
 import { marked } from "marked";
 import DOMPurify from "dompurify";
-import type { AgentState } from "../shared/ipc.ts";
+import type { AgentState, SessionStatus } from "../shared/ipc.ts";
 
 function get<T extends HTMLElement>(id: string): T {
     const element = document.getElementById(id);
@@ -17,28 +17,140 @@ const connectionText = get("connection-text");
 const stats = get("stats");
 const agent = get("agent");
 const api = window.harness;
-let state: AgentState = "starting";
+const setup = get("setup");
+const selectedPath = get("selected-path");
+const directoryHint = get("directory-hint");
+const browseButton = get<HTMLButtonElement>("browse-directory");
+const resetButton = get<HTMLButtonElement>("reset-directory");
+const startButton = get<HTMLButtonElement>("start-session");
+const startLabel = get("start-label");
+const setupError = get("setup-error");
+const activeDirectory = get("active-directory");
+const activePath = get("active-path");
+const sessionEmpty = get("session-empty");
+const sessionCard = get("session-card");
+const sessionName = get("session-name");
+let defaultDirectory: string | undefined;
+let customDirectory: string | undefined;
+let sessionStarted = false;
+let starting = false;
+let choosing = false;
+let state: AgentState = "not-started";
 let sending = false;
 let statusInFlight = false;
+let statusGeneration = 0;
 
 function updateButton(): void {
-    sendButton.disabled = sending || state !== "idle" || !prompt.value.trim();
+    sendButton.disabled = !sessionStarted || sending || state !== "idle" || !prompt.value.trim();
 }
 
 function showState(next: AgentState): void {
     state = next;
     const visibleState = sending && next === "idle" ? "running" : next;
     connection.dataset.state = visibleState;
-    connectionText.textContent = ({starting: "Starting…", idle: "Connected", running: "Working…", error: "Disconnected", stopping: "Closing…"})[visibleState];
+    connectionText.textContent = ({"not-started": "Not started", starting: "Starting…", idle: "Connected", running: "Working…", error: "Disconnected", stopping: "Closing…"})[visibleState];
     agent.textContent = `Agent: ${visibleState}`;
     updateButton();
+    updateSetup();
+}
+
+function updateSetup(): void {
+    const locked = sessionStarted || starting || choosing || state === "starting" || state === "stopping";
+    browseButton.disabled = locked || !api || !defaultDirectory;
+    resetButton.disabled = locked;
+    resetButton.hidden = customDirectory === undefined;
+    startButton.disabled = locked || !api || !defaultDirectory;
+    startLabel.textContent = starting || state === "starting" ? "Запуск сессии…" : "Начать сессию";
+    const directory = customDirectory ?? defaultDirectory ?? "workspace";
+    selectedPath.textContent = directory;
+    selectedPath.title = directory;
+    directoryHint.textContent = customDirectory === undefined ? "Папка проекта по умолчанию" : "Пользовательская директория";
+}
+
+function showSetupError(error?: unknown): void {
+    setupError.hidden = error === undefined;
+    setupError.textContent = error === undefined ? "" : error instanceof Error ? error.message : String(error);
+}
+
+function activateSession(directory: string): void {
+    const firstActivation = !sessionStarted;
+    sessionStarted = true;
+    setup.hidden = true;
+    messages.hidden = false;
+    composer.hidden = false;
+    sessionEmpty.hidden = true;
+    sessionCard.hidden = false;
+    activeDirectory.hidden = false;
+    activePath.textContent = directory;
+    activePath.title = directory;
+    sessionName.textContent = directory.split(/[\\/]/).filter(Boolean).pop() ?? directory;
+    sessionName.title = directory;
+    if (firstActivation) {
+        resizePrompt();
+        prompt.focus();
+    }
+}
+
+function applyStatus(status: SessionStatus): void {
+    defaultDirectory = status.defaultWorkingDirectory;
+    if (status.workingDirectory !== null) activateSession(status.workingDirectory);
+    showState(status.state);
+}
+
+async function chooseDirectory(): Promise<void> {
+    if (!api || browseButton.disabled) return;
+    choosing = true;
+    showSetupError();
+    updateSetup();
+    try {
+        const directory = await api.chooseDirectory();
+        if (directory !== null) customDirectory = directory;
+    } catch (error) {
+        showSetupError(error);
+    } finally {
+        choosing = false;
+        updateSetup();
+    }
+}
+
+async function startSession(): Promise<void> {
+    if (!api || startButton.disabled) return;
+    starting = true;
+    statusGeneration++;
+    showSetupError();
+    showState("starting");
+    try {
+        const directory = await api.start(customDirectory);
+        activateSession(directory);
+        showState("idle");
+    } catch (error) {
+        showSetupError(error);
+        showState("error");
+    } finally {
+        starting = false;
+        updateSetup();
+        void refreshStatus();
+    }
 }
 
 async function refreshStatus(): Promise<void> {
-    if (statusInFlight) return;
+    if (statusInFlight || starting) return;
     statusInFlight = true;
-    try { showState(api ? await api.status() : "error"); }
-    catch { showState("error"); }
+    const generation = statusGeneration;
+    try {
+        if (!api) {
+            showState("error");
+            showSetupError("Electron API недоступен. Откройте приложение через npm run ui.");
+            return;
+        }
+        const status = await api.status();
+        if (!starting && generation === statusGeneration) applyStatus(status);
+    } catch {
+        if (!starting && generation === statusGeneration) {
+            showState("error");
+            if (!sessionStarted) showSetupError("Не удалось получить состояние приложения.");
+        }
+    }
     finally { statusInFlight = false; }
 }
 
@@ -76,7 +188,7 @@ function appendMessage(role: "user" | "assistant", value: string) {
 
 async function submit(): Promise<void> {
     const value = prompt.value;
-    if (!api || sending || state !== "idle" || !value.trim()) return;
+    if (!api || !sessionStarted || sending || state !== "idle" || !value.trim()) return;
     sending = true;
     showState("running");
     appendMessage("user", value);
@@ -106,6 +218,14 @@ async function submit(): Promise<void> {
     }
 }
 
+browseButton.addEventListener("click", () => { void chooseDirectory(); });
+resetButton.addEventListener("click", () => {
+    if (resetButton.disabled) return;
+    customDirectory = undefined;
+    showSetupError();
+    updateSetup();
+});
+startButton.addEventListener("click", () => { void startSession(); });
 composer.addEventListener("submit", (event) => { event.preventDefault(); void submit(); });
 prompt.addEventListener("input", resizePrompt);
 prompt.addEventListener("keydown", (event) => {
@@ -124,7 +244,8 @@ messages.addEventListener("click", (event) => {
         void api?.openLink(href).catch(console.error);
     }
 });
-resizePrompt();
+updateSetup();
+updateButton();
 void refreshStatus();
 const timer = window.setInterval(() => { void refreshStatus(); }, 1000);
 window.addEventListener("pagehide", () => window.clearInterval(timer), { once: true });

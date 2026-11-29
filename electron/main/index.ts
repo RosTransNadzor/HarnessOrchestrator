@@ -1,6 +1,9 @@
-import { app, BrowserWindow, ipcMain, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
 import type { IpcMainInvokeEvent } from "electron";
 import { fileURLToPath } from "node:url";
+import { isAbsolute, resolve } from "node:path";
+import { stat } from "node:fs/promises";
+import type { SessionStatus } from "../shared/ipc.ts";
 import { BackendClient } from "./backend-client.ts";
 import { MAX_PROMPT_LENGTH } from "../shared/ipc.ts";
 
@@ -8,6 +11,15 @@ let mainWindow: BrowserWindow | null = null;
 let backend: BackendClient | undefined;
 let quitting = false;
 let canQuit = false;
+let startInProgress = false;
+let choosingDirectory = false;
+let selectedDirectory: string | null = null;
+let activeWorkingDirectory: string | null = null;
+let startupFailed = false;
+
+function defaultWorkingDirectory(): string {
+    return resolve(app.getAppPath(), "workspace");
+}
 const rendererFile = new URL("../renderer/index.html", import.meta.url);
 const rendererURL = process.env.ELECTRON_RENDERER_URL;
 const expectedURL = rendererURL ? new URL(rendererURL).href : rendererFile.href;
@@ -21,9 +33,74 @@ function verifySender(event: IpcMainInvokeEvent): void {
     }
 }
 
-ipcMain.handle("harness:status", (event) => {
+ipcMain.handle("harness:status", (event): SessionStatus => {
     verifySender(event);
-    return backend?.state ?? "starting";
+    return {
+        state: quitting ? "stopping" : startInProgress ? "starting" :
+            backend?.state ?? (startupFailed ? "error" : "not-started"),
+        defaultWorkingDirectory: defaultWorkingDirectory(),
+        workingDirectory: activeWorkingDirectory
+    };
+});
+
+ipcMain.handle("harness:choose-directory", async (event): Promise<string | null> => {
+    verifySender(event);
+    if (!mainWindow || backend || startInProgress || choosingDirectory || quitting) {
+        throw new Error("Выбор папки сейчас недоступен.");
+    }
+    choosingDirectory = true;
+    try {
+        const result = await dialog.showOpenDialog(mainWindow, {
+            title: "Выберите рабочую директорию сессии",
+            defaultPath: selectedDirectory ?? defaultWorkingDirectory(),
+            properties: ["openDirectory"]
+        });
+        if (result.canceled || !result.filePaths[0]) return null;
+        selectedDirectory = result.filePaths[0];
+        return selectedDirectory;
+    } finally {
+        choosingDirectory = false;
+    }
+});
+
+ipcMain.handle("harness:start", async (event, workingDirectory: unknown): Promise<string> => {
+    verifySender(event);
+    if (backend || startInProgress || choosingDirectory || quitting) {
+        throw new Error("Сессия уже запущена или запускается.");
+    }
+    // Only allow the default or a path explicitly chosen in the native dialog.
+    if (workingDirectory !== undefined && (typeof workingDirectory !== "string" ||
+        !isAbsolute(workingDirectory) || workingDirectory !== selectedDirectory)) {
+        throw new Error("Выберите папку через кнопку «Обзор».");
+    }
+    const directory = workingDirectory ?? defaultWorkingDirectory();
+    startInProgress = true;
+    startupFailed = false;
+    let candidate: BackendClient | undefined;
+    try {
+        const info = await stat(directory).catch(() => null);
+        if (!info?.isDirectory()) {
+            throw new Error("Рабочая директория не существует или недоступна.");
+        }
+        if (quitting) throw new Error("Приложение закрывается.");
+        candidate = new BackendClient(app.getAppPath(), workingDirectory);
+        backend = candidate;
+        await candidate.waitUntilReady();
+        if (quitting || candidate.state !== "idle") {
+            throw new Error("Backend недоступен. Проверь терминал.");
+        }
+        activeWorkingDirectory = directory;
+        return directory;
+    } catch (error) {
+        startupFailed = true;
+        if (candidate) {
+            await candidate.close().catch(console.error);
+            if (backend === candidate) backend = undefined;
+        }
+        throw error;
+    } finally {
+        startInProgress = false;
+    }
 });
 
 ipcMain.handle("harness:send", (event, prompt: unknown) => {
@@ -31,7 +108,7 @@ ipcMain.handle("harness:send", (event, prompt: unknown) => {
     if (typeof prompt !== "string" || !prompt.trim() || prompt.length > MAX_PROMPT_LENGTH) {
         throw new Error("Некорректное сообщение.");
     }
-    if (!backend) throw new Error("Backend ещё не запущен.");
+    if (!backend || !activeWorkingDirectory || startInProgress || quitting) throw new Error("Сессия ещё не запущена или закрывается.");
     return backend.run(prompt);
 });
 
@@ -63,7 +140,6 @@ async function createWindow(): Promise<void> {
 
 app.whenReady().then(async () => {
     console.log("[Main] Electron ready");
-    backend = new BackendClient(app.getAppPath());
     await createWindow();
 }).catch((error) => {
     console.error("[Main] Startup:", error);
@@ -72,7 +148,8 @@ app.whenReady().then(async () => {
 
 app.on("window-all-closed", () => app.quit());
 app.on("before-quit", (event) => {
-    if (canQuit || !backend) return;
+    if (canQuit) return;
+    if (!backend) { quitting = true; return; }
     event.preventDefault();
     if (quitting) return;
     quitting = true;
