@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws://localhost:* ws://127.0.0.1:*; img-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-src 'none';">
+    <title>Harness Studio</title>
+    <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+    <div class="app">
+        <aside class="sidebar">
+            <div class="brand"><span class="brand-icon">H</span> Harness Studio</div>
+            <button class="new-chat" disabled title="Пока используется одна сессия">＋ Новый чат</button>
+            <div class="section-label">СЕССИИ</div>
+            <div class="session"><strong>Диалог</strong><span>Текущая сессия</span></div>
+            <button class="settings" disabled title="Настройки появятся позже">⚙ Настройки</button>
+        </aside>
+        <main class="main">
+            <header class="header">
+                <div><h1>DeepSeek V4 Flash</h1><p>Polza · sdk-minimal</p></div>
+                <div id="connection" class="connection" data-state="starting"><span class="dot"></span><span id="connection-text">Starting…</span></div>
+            </header>
+            <section id="messages" class="messages" aria-label="Диалог" aria-live="polite">
+                <div id="welcome" class="welcome"><div class="welcome-icon">H</div><h2>Чем займёмся?</h2><p>Задай вопрос, вставь код или попроси агента помочь с проектом.</p></div>
+            </section>
+            <form id="composer" class="composer">
+                <textarea id="prompt" aria-label="Сообщение" placeholder="Введите сообщение или вставьте код..." rows="2" maxlength="200000"></textarea>
+                <div class="composer-footer"><span>Shift + Enter — новая строка</span><button id="send" class="send" type="submit" title="Отправить" aria-label="Отправить" disabled>↑</button></div>
+            </form>
+        </main>
+        <footer class="statusbar"><span>Provider: polza</span><span id="stats">События: —</span><span id="agent">Agent: starting</span></footer>
+    </div>
+    <script type="module" src="./main.ts"></script>
+</body>
+</html>

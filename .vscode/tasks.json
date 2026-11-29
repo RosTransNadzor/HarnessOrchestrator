@@ -35,6 +35,40 @@
         "panel": "dedicated",
         "clear": true
       }
+    },
+    {
+      "label": "ui",
+      "type": "shell",
+      "command": "npm run ui",
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      }
+    },
+    {
+      "label": "ui:build",
+      "type": "shell",
+      "command": "npm run ui:build",
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "group": "build"
+    },
+    {
+      "label": "ui:preview",
+      "type": "shell",
+      "command": "npm run ui:preview",
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      }
     }
   ]
 }

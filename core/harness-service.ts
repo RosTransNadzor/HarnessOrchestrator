@@ -1,0 +1,89 @@
+import { DeepSeekHarness } from "@deepseek-ai/dsh-sdk-client";
+
+import type {
+    HarnessSession,
+    RunOptions,
+    RunResult
+} from "@deepseek-ai/dsh-sdk-client";
+
+import { resolve } from "node:path";
+
+export class HarnessService {
+
+    private readonly harness: DeepSeekHarness;
+
+    private session: HarnessSession | undefined;
+
+    private busy = false;
+
+    constructor(projectRoot: string) {
+        const enablePwsh = process.env.ENABLE_PWSH === "true";
+        const enableFs = process.env.ENABLE_FS === "true";
+        const enableWeb = process.env.ENABLE_WEB === "true";
+
+        this.harness = new DeepSeekHarness({
+            profile: "sdk-minimal",
+
+            initializeTimeoutMs: 30000,
+
+            dshHome: resolve(projectRoot, ".dsh"),
+
+            patches: [
+                resolve(projectRoot, "patch/cordis.patch.yml"),
+                resolve(projectRoot, "patch/disable.patch.yml"),
+
+                ...(enableFs
+                    ? [resolve(projectRoot, "patch/filesystem.patch.yml")]
+                    : []),
+
+                ...(enablePwsh
+                    ? [resolve(projectRoot, "patch/pwsh.patch.yml")]
+                    : []),
+
+                ...(enableWeb
+                    ? [resolve(projectRoot, "patch/web.patch.yml")]
+                    : [])
+            ],
+
+            cwd: resolve(projectRoot, "workspace"),
+            processCwd: resolve(projectRoot, "workspace"),
+
+            provider: "polza",
+            model: "deepseek/deepseek-v4-flash"
+        });
+    }
+
+    async start(): Promise<void> {
+        await this.harness.start();
+
+        this.session ??= this.harness.session();
+    }
+
+    async run(
+        prompt: string,
+        options?: Pick<RunOptions, "onNotification" | "timeZone">
+    ): Promise<RunResult> {
+
+        if (!this.session) {
+            throw new Error("Harness is not started.");
+        }
+
+        if (this.busy) {
+            throw new Error("Harness is already running a request.");
+        }
+
+        this.busy = true;
+
+        try {
+            return await this.session.run(prompt, options);
+        } finally {
+            this.busy = false;
+        }
+    }
+
+    async close(): Promise<void> {
+        this.session = undefined;
+
+        await this.harness.close();
+    }
+}

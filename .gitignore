@@ -2,3 +2,4 @@ node_modules/
 .dsh/
 .env
 workspace
+out/

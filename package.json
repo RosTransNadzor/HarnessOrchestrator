@@ -2,11 +2,14 @@
   "name": "harness-test",
   "version": "1.0.0",
   "description": "",
-  "main": "index.js",
+  "main": "./out/main/index.mjs",
   "scripts": {
-    "start": "node --env-file=.env src/main.ts",
+    "start": "node --env-file=.env cli/main.ts",
     "check": "tsc --noEmit",
-    "format": "node utils/format-session.ts"
+    "format": "node utils/format-session.ts",
+    "ui": "electron-vite dev",
+    "ui:build": "electron-vite build",
+    "ui:preview": "electron-vite preview"
   },
   "keywords": [],
   "author": "",
@@ -21,10 +24,15 @@
     "@deepseek-ai/dsh-tool-web": "0.2.3-alpha.2",
     "@deepseek-ai/dsh-tools": "0.2.3-alpha.2",
     "@deepseek-ai/dsh-web": "0.2.3-alpha.2",
-    "@deepseek-ai/dsh-web-fetch-http": "0.2.3-alpha.2"
+    "@deepseek-ai/dsh-web-fetch-http": "0.2.3-alpha.2",
+    "dompurify": "^3.5.0",
+    "marked": "^18.3.0"
   },
   "devDependencies": {
     "@types/node": "^24.19.4",
-    "typescript": "^7.0.2"
+    "electron": "^45.5.0",
+    "electron-vite": "^6.0.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0"
   }
 }
