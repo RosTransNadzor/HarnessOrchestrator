@@ -1,0 +1,43 @@
+# Web service
+- insert:
+    - id: web
+      name: '@deepseek-ai/dsh-web'
+      config:
+        searchProvider: jsonseo
+        fetchProvider: http
+
+# HTTP fetch provider
+- insert:
+    - id: web-fetch-http
+      name: '@deepseek-ai/dsh-web-fetch-http'
+      config:
+        maxResponseBytes: 1000000
+        maxBodyChars: 50000
+        timeoutMs: 15000
+        maxRedirects: 3
+
+# Custom JSON SEO search provider
+- insert:
+    - id: web-search-jsonseo
+      name: '../plugins/web-search-jsonseo/index.ts'
+      config:
+        apiKeyEnv: JSONSEO_API_KEY
+        engine: yandex
+        pages: 2
+        timeoutMs: 20000
+
+# Model-facing web tools
+- insert:
+    - id: tool-web
+      name: '@deepseek-ai/dsh-tool-web'
+      config:
+        search: true
+        fetch: true
+
+        searchTimeoutMs: 30000
+        searchMaxResults: 10
+        searchMaxQueries: 1
+        searchSummaryMaxChars: 800
+
+        fetchTimeoutMs: 20000
+        fetchMaxOutputChars: 30000

@@ -13,6 +13,7 @@
   "include": [
     "src/**/*.ts",
     "plugins/**/*.ts",
-    "utils/**/*.ts"
+    "utils/**/*.ts",
+    "cli/**/*.ts"
   ]
 }

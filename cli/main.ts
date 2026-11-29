@@ -6,10 +6,12 @@ import { resolve } from "node:path";
 
 const enablePwsh = process.env.ENABLE_PWSH === "true";
 const enableFs = process.env.ENABLE_FS == "true";
+const enableWeb = process.env.ENABLE_WEB === "true";
 
 const harness = new DeepSeekHarness({
     profile: "sdk-minimal",
 
+    initializeTimeoutMs: 30000,
     dshHome: resolve(".dsh"),
 
     patches: [
@@ -17,6 +19,7 @@ const harness = new DeepSeekHarness({
         resolve("patch/disable.patch.yml"),
         ...(enableFs ? [resolve("patch/filesystem.patch.yml")] : []),
         ...(enablePwsh ? [resolve("patch/pwsh.patch.yml")] : []),
+        ...(enableWeb ? [resolve("patch/web.patch.yml")] : []),
     ],
 
     cwd: resolve("workspace"),
