@@ -22,6 +22,7 @@ export class HarnessService {
         const enablePwsh = process.env.ENABLE_PWSH === "true";
         const enableFs = process.env.ENABLE_FS === "true";
         const enableWeb = process.env.ENABLE_WEB === "true";
+        const enableGit = process.env.ENABLE_GIT === "true";
 
         this.harness = new DeepSeekHarness({
             profile: "sdk-minimal",
@@ -44,7 +45,11 @@ export class HarnessService {
 
                 ...(enableWeb
                     ? [resolve(projectRoot, "patch/web.patch.yml")]
-                    : [])
+                    : []),
+
+                ...(enableGit
+                    ? [resolve(projectRoot, "patch/git.patch.yml")]
+                    : []),
             ],
 
             cwd: resolve(projectRoot, "workspace"),
