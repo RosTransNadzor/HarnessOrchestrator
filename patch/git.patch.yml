@@ -1,4 +1,3 @@
-# Git: read-only stage 1; subprocess is already mounted by sdk-minimal.
 - insert:
     - id: git
       name: '../plugins/git/index.ts'
@@ -6,8 +5,11 @@
         executable: git
         timeoutMs: 30000
         maxOutputChars: 30000
+        maxHistoryEntries: 50
         protectedBranches:
           - main
           - master
         tools:
           status: true
+          diff: true
+          history: true

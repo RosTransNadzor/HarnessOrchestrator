@@ -1,4 +1,5 @@
-export interface GitCommandResult {
+export interface GitCommandResult
+{
     exitCode: number;
     stdout: string;
     stderr: string;
@@ -6,7 +7,8 @@ export interface GitCommandResult {
     stderrTruncated: boolean;
 }
 
-export interface GitChange {
+export interface GitChange
+{
     path: string;
     index: string;
     worktree: string;
@@ -14,7 +16,8 @@ export interface GitChange {
     originalPath?: string;
 }
 
-export interface GitState {
+export interface GitState
+{
     available: boolean;
     initialized: boolean;
     repositoryRoot: string | null;
@@ -24,17 +27,45 @@ export interface GitState {
     detached: boolean;
     protectedBranch: boolean;
     dirty: boolean;
-    changes: { staged: number; unstaged: number; untracked: number; conflicted: number };
+    changes:
+    {
+        staged: number;
+        unstaged: number;
+        untracked: number;
+        conflicted: number;
+    };
 }
 
-export interface GitStatus {
+export interface GitStatus
+{
     state: GitState;
     files: GitChange[];
 }
 
-export interface GitBranches {
+export interface GitBranches
+{
     current: string | null;
     detached: boolean;
     local: string[];
     remoteTracking: string[];
+}
+
+export interface GitDiffArgs
+{
+    base?: string;
+    target?: string;
+    path?: string;
+    staged?: boolean;
+    merge_base?: boolean;
+    format?: "patch" | "stat" | "name_status";
+}
+
+export interface GitHistoryArgs
+{
+    mode?: "log" | "commit" | "file" | "blame";
+    ref?: string;
+    path?: string;
+    limit?: number;
+    start_line?: number;
+    end_line?: number;
 }
