@@ -65,7 +65,7 @@ export class HarnessService
             processCwd: resolve(projectRoot, "workspace"),
 
             provider: "polza",
-            model: "deepseek/deepseek-v4-flash"
+            model: "openai/gpt-6-luna"
         });
     }
 

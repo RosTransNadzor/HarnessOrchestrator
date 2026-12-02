@@ -30,5 +30,5 @@
             api: openai-completions
             baseURL: https://polza.ai/api/v1
             models:
-              - id: deepseek/deepseek-v4-flash
-                name: DeepSeek V4 Flash (Polza)
+              - id: openai/gpt-6-luna
+                name: "OpenAI: GPT-6 Luna"
